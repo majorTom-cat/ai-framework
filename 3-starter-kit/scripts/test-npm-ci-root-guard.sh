@@ -19,6 +19,8 @@ G() { git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false
 mkdir "$TMP/A" "$TMP/B" "$TMP/NG"
 for d in A B; do (cd "$TMP/$d" && G init -q && G commit -q --allow-empty -m init) || { echo "⛔ 픽스처 준비 실패 — 검증 불능"; exit 1; }; done
 (cd "$TMP/A" && G worktree add -q "$TMP/A_WT" -b wt) || { echo "⛔ 워크트리 준비 실패 — 검증 불능"; exit 1; }
+# 루트에도 package.json 이 있어야 실제 저장소 모양이다
+echo '{}' > "$TMP/A/package.json" || { echo "⛔ 픽스처 준비 실패 — 검증 불능"; exit 1; }
 # macOS 의 /var → /private/var 같은 별칭을 훅이 realpath 로 맞추는지도 이 경로로 같이 본다.
 
 # ★보내는 쪽은 EPIPE 를 삼킨다 — 입력을 안 읽고 끝나는 가짜 훅에서 오류 더미가 결과를 가린다.
@@ -62,6 +64,10 @@ t DENY "$TMP/A" "npm ci && npm --prefix $TMP/A_WT ci"
 mkdir "$TMP/A/scripts" "$TMP/A/sub" && echo '{}' > "$TMP/A/sub/package.json" || { echo "⛔ 하위 폴더 준비 실패 — 검증 불능"; exit 1; }
 t DENY "$TMP/A/scripts" 'npm ci'
 t PASS "$TMP/A/sub" 'npm ci'
+t DENY "$TMP/A" "npm --prefix $TMP/A_WT ci && npm ci"
+t DENY "$TMP/A" 'if false; then :; else npm ci; fi'
+# 대소문자를 안 가리는 파일 시스템(윈도우·맥)에서는 표기가 다른 경로도 같은 본 클론이다
+if [ -d "$TMP/a" ]; then t DENY "$TMP/a" 'npm ci'; fi
 
 echo "── B. 폴더를 옮기는 말이 있으면 통과한다"
 t PASS "$TMP/A" "cd $TMP/A_WT && npm ci"

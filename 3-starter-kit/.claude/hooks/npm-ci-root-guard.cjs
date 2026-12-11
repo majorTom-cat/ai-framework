@@ -8,7 +8,7 @@
 //   → 본 클론에서 정말 다시 깔려면 `cd {본 클론 절대경로} && npm ci` 로 «의도를 적어» 다시 보내라(워크트리면 그 폴더 절대경로).
 // ★deny 는 사람에게 아무것도 안 띄운다 — 사유가 AI 에게 돌아가 AI 가 고쳐 다시 보낸다. 창(ask)을 늘리는 장치가 아니다.
 // 보는 자리: 명령 «위치»에 있는 `npm`(앞에 `env`·`time`·`FOO=1` 등이 와도 본다). 따옴표·heredoc 본문 «안»의 글자는 보지 않는다.
-// ★알려진 구멍(통과한다): `bash -c '…npm ci…'` · `cd` 를 쓰지만 엉뚱한 폴더로 가는 경우 · PowerShell 도구(Bash 만 본다) · `npm install`(지우지 않으니 대상 아님) · `pnpm`/`yarn`.
+// ★알려진 구멍(통과한다): `bash -c '…npm ci…'` · `cd` 를 쓰지만 엉뚱한 폴더로 가는 경우(괄호 안 `cd` 포함) · `timeout -s KILL …` 처럼 앞말에 값 옵션이 낀 모양 · PowerShell 도구(Bash 만 본다) · `npm install`(지우지 않으니 대상 아님) · `pnpm`/`yarn`.
 // 규약: deny 아니면 무음. **이 훅이 스스로 죽으면 무음(통과)** — 장치 결함으로 일을 막지 않는다. 대신 회귀 시험(scripts/test-npm-ci-root-guard.sh)이 지킨다.
 // 파서는 bundle-guard.cjs 의 splitTop 을 빌린다 — 두 파일은 같이 배포된다.
 'use strict';
@@ -52,8 +52,9 @@ function isMainCloneWithWorktrees(cwd) {
     const n = git(cwd, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).length;
     if (n <= 1) return false;
     // 루트 아래에 자기 package.json 이 있으면 npm 은 거기 것만 지운다(루트 설치물은 안전)
-    const top = fs.realpathSync(git(cwd, 'rev-parse', '--show-toplevel'));
-    for (let d = fs.realpathSync(cwd); d !== top && d !== path.dirname(d); d = path.dirname(d)) {
+    // 경로 글자를 비교하지 않는다(대소문자·8.3 표기가 다르면 루트를 지나친다) — 루트까지의 깊이만큼만 올라간다
+    let d = fs.realpathSync(cwd);
+    for (let i = git(cwd, 'rev-parse', '--show-prefix').split('/').filter(Boolean).length; i > 0; i--, d = path.dirname(d)) {
       if (fs.existsSync(path.join(d, 'package.json'))) return false;
     }
     return true;
