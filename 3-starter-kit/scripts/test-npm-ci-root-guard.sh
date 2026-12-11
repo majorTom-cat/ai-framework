@@ -47,6 +47,22 @@ t DENY "$TMP/A" 'env CI=1 npm ci'
 t DENY "$TMP/A" 'time npm ci'
 t DENY "$TMP/A" '/opt/homebrew/opt/node@24/bin/npm ci'
 
+t DENY "$TMP/A" 'timeout 600 npm ci'
+t DENY "$TMP/A" 'timeout 10m npm ci'
+t DENY "$TMP/A" 'if true; then npm ci; fi'
+t DENY "$TMP/A" 'for i in 1; do npm ci; done'
+t DENY "$TMP/A" 'rtk npm ci'
+t DENY "$TMP/A" 'npm.cmd ci'
+t DENY "$TMP/A" 'npm clean-install'
+t DENY "$TMP/A" 'npm --loglevel error ci'
+t DENY "$TMP/A" "npm ci && cd $TMP/A_WT && npm ci"
+t DENY "$TMP/A" "npm ci; cd $TMP/A_WT && npm test"
+t DENY "$TMP/A" "npm ci && npm --prefix $TMP/A_WT ci"
+# 자기 package.json 이 없는 하위 폴더 — npm 은 위로 올라가 루트 설치물을 지운다
+mkdir "$TMP/A/scripts" "$TMP/A/sub" && echo '{}' > "$TMP/A/sub/package.json" || { echo "⛔ 하위 폴더 준비 실패 — 검증 불능"; exit 1; }
+t DENY "$TMP/A/scripts" 'npm ci'
+t PASS "$TMP/A/sub" 'npm ci'
+
 echo "── B. 폴더를 옮기는 말이 있으면 통과한다"
 t PASS "$TMP/A" "cd $TMP/A_WT && npm ci"
 t PASS "$TMP/A" "cd $TMP/A && npm ci"
