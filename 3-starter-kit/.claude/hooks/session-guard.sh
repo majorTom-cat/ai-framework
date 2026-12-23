@@ -175,6 +175,20 @@ local_head_warn() {
   echo "📏 CLAUDE.local.md 머리 절(## 🔴)이 ${n}자다(한도 ${lim}자) — 덮어쓰지 않고 쌓였다. 다음 /handoff 때 4단계대로 지금 유효한 사실만 남겨 덮어써라(세션별 문단을 쌓지 마라). 사용자에게 한 줄로 알려라."
 }
 
+# ══════════════════ ⑤ SessionStart(startup|resume|clear|fork 매처 — compact 는 제외) — 끝난 일의 워크트리·볼륨 자동 정리 (배포처 bnsone #1987) ══════════════════
+# 왜: 정리 후보 점검이 `/todo` 를 쳐야만 돌아서, `/todo` 를 자동으로 안 돌리는 PC 는 끝난 일의 워크트리·`issue-N_pgdata` 볼륨이 쌓였다.
+# 하는 일: 지난 점검 결과를 한 줄씩 알리고, 새 점검(+삭제)을 **뒤에서** 띄운 뒤 바로 돌아온다(세션 시작을 붙잡지 않는다).
+#   판정·삭제·끄는 법(WORKTREE_AUTOSWEEP=notify|off)은 전부 scripts/worktree-autosweep.cjs 머리 주석.
+# compact 매처에서는 안 부른다(settings.json 의 첫 매처에만 `sweep` 이 걸려 있다) — 이 모드는 `register` 와 다른 입구다.
+#   같은 폴더에서 세션이 연달아 켜져도 점검은 30분에 한 번만 시작한다(실행기의 THROTTLE) · 동시에 켜져도 잠금으로 하나만 돈다.
+# 이 스크립트가 없거나 node 가 없으면 말없이 지나간다(세션 시작을 막지 않는다).
+if [ "${1:-}" = "sweep" ]; then
+  ROOT=$(repo_root "${CLAUDE_PROJECT_DIR:-.}")
+  [ -n "$ROOT" ] && [ -f "$ROOT/scripts/worktree-autosweep.cjs" ] && command -v node >/dev/null 2>&1 || exit 0
+  node "$ROOT/scripts/worktree-autosweep.cjs" hook --repo "$ROOT" --keep "${CLAUDE_PROJECT_DIR:-$ROOT}" 2>/dev/null
+  exit 0
+fi
+
 # ══════════════════ ① SessionStart — 등록 + 점유 경고 (+ ③ 따라잡기 · ④ 머리 절 길이) ══════════════════
 if [ "$MODE" = "register" ]; then
   ROOT=$(repo_root "${CLAUDE_PROJECT_DIR:-.}")

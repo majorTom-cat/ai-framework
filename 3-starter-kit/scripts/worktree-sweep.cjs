@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-// 이슈 워크트리 정리 후보 점검기 — `node scripts/worktree-sweep.cjs [--repo <본 클론 경로>]`
+// 이슈 워크트리 정리 후보 점검기 — `node scripts/worktree-sweep.cjs [--repo <본 클론 경로>] [--json]`
 // 하는 일: 본 클론이 아닌 워크트리마다 «지워도 되나»를 판정해 한 줄씩 낸다. **아무것도 지우지 않는다**(보고만).
+//   지우는 일은 세션 시작 훅이 부르는 `scripts/worktree-autosweep.cjs`(이 판정을 `--json` 으로 받아 더 좁혀 지운다 · #1987) 또는 /done 8단계가 한다.
+//   `--json` = 같은 판정을 기계가 읽는 JSON 한 덩어리로(rows[]: status·path·branch·reason·meta{code A|B|C · ignored[] · mergedAt}, stale[]).
 // 왜 있나: 정리가 /done 8단계 «merged 를 눈으로 본 뒤»에만 돌아서, 킷동기(/done 을 안 거침)·auto-merge 대기 중 세션 종료·
 //   닫힌 MR 의 커밋이 브랜치 끝에 남은 경우는 아무도 안 지운다(배포처 bnsone 2026-10-16: 킷동기 워크트리 4개 방치).
 // 판정 = 넷 다: ①깨끗함(status 비어 있음) ②다른 세션이 안 씀(.claude/.session-lock 의 살아 있는 pid 없음)
@@ -21,6 +23,8 @@ const args = process.argv.slice(2);
 const ri = args.indexOf('--repo');
 const REPO = path.resolve(ri >= 0 ? args[ri + 1] : process.cwd());
 const NO_GLAB = process.env.WORKTREE_SWEEP_NO_GLAB === '1';
+const JSON_OUT = args.includes('--json');
+const say = (s) => { if (!JSON_OUT) console.log(s); }; // --json 이면 글 줄은 안 내고 맨 끝에 JSON 한 덩어리만
 
 function git(cwd, ...a) {
   return execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -74,7 +78,10 @@ function mergedMrSha(branch) {
   try {
     const out = execFileSync('glab', ['api', `projects/:id/merge_requests?source_branch=${encodeURIComponent(branch)}&state=merged&per_page=20`],
       { cwd: REPO, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-    return { shas: JSON.parse(out).map((m) => m.sha) };
+    const mrs = JSON.parse(out);
+    const at = {}; // sha → 머지된 시각(ISO) — 자동 정리가 «머지 뒤 얼마나 지났나» 를 본다
+    for (const m of mrs) at[m.sha] = m.merged_at || null;
+    return { shas: mrs.map((m) => m.sha), at };
   } catch (e) { return { unknown: true }; }
 }
 
@@ -106,17 +113,19 @@ function judge(t) {
   if (dirty.length) return ['보류', `저장 안 된 변경 ${dirty.length}건`];
   if (inUse(t.path)) return ['보류', '다른 세션이 쓰는 중'];
   const note = ignored ? ` · ⚠️git 이 안 보는 파일 ${ignored}개(.env·node_modules 등) — 지우면 함께 사라진다` : '';
+  const ignoredNames = st.filter((l) => l.startsWith('!!')).map((l) => l.slice(3).trim());
   const tip = git(t.path, 'rev-parse', 'HEAD').trim();
   git(t.path, 'rev-parse', 'origin/main'); // 없으면 던진다 → 이 줄은 «판정 중 오류»(점검 불능)
   // 면제: 머지된 MR 의 sha 가 브랜치 끝과 같으면(= 이 끝이 머지됐다고 GitLab 이 말한다) 1일 보류를 안 건다 — A·C·B 어느 길로 걸렸든.
   //   막 만든 빈 워크트리는 머지된 MR 이 없어 그대로 보류된다. 못 가려내는 것: 머지된 브랜치 이름을 다시 써 막 연 세션(잃는 일은 없다).
   const mrFresh = ageSecs(t.path) < FRESH_SECS ? mergedMrSha(t.branch) : null;
   const fresh = mrFresh !== null && !(mrFresh.shas && mrFresh.shas.includes(tip));
-  const can = (r) => fresh ? ['보류', '만든 지 1일 안이고 머지된 MR 이 끝과 일치하지 않으면 보류 — 아직 시작 안 한 일일 수 있다'] : ['정리 가능', r + note];
-  if (gitOk(t.path, 'merge-base', '--is-ancestor', tip, 'origin/main')) return can('A 브랜치 끝이 main 에 들어 있다');
-  if (contentInMain(t.path, tip) === true) return can('C 바꾼 파일이 전부 main 과 같은 내용(다른 경로로 들어갔다)');
+  const can = (r, code, mergedAt) => fresh ? ['보류', '만든 지 1일 안이고 머지된 MR 이 끝과 일치하지 않으면 보류 — 아직 시작 안 한 일일 수 있다']
+    : ['정리 가능', r + note, { code, ignored: ignoredNames, mergedAt: mergedAt || null }];
+  if (gitOk(t.path, 'merge-base', '--is-ancestor', tip, 'origin/main')) return can('A 브랜치 끝이 main 에 들어 있다', 'A');
+  if (contentInMain(t.path, tip) === true) return can('C 바꾼 파일이 전부 main 과 같은 내용(다른 경로로 들어갔다)', 'C');
   const mr = mergedMrSha(t.branch);
-  if (mr.shas && mr.shas.includes(tip)) return can('B 머지된 MR 의 sha 와 브랜치 끝이 같다');
+  if (mr.shas && mr.shas.includes(tip)) return can('B 머지된 MR 의 sha 와 브랜치 끝이 같다', 'B', mr.at && mr.at[tip]);
   return ['보류', mr.unknown ? 'main 에 없는 변경이 있다 · MR 상태는 조회 못 함(판정 불능)' : 'main 에 없는 변경이 있다(푸시·머지 안 된 일)'];
 }
 
@@ -125,12 +134,12 @@ for (const t of trees) {
   const where = `${t.path}${t.branch ? '  ' + t.branch : ''}`;
   let v;
   try { v = judge(t); } catch (e) { v = ['보류', `판정 중 오류 — 점검 불능으로 본다: ${String(e.message).split('\n')[0]}`]; }
-  rows.push([v[0], where, v[1]]);
+  rows.push([v[0], where, v[1], t, v[2] || {}]);
 }
 
 const ok = rows.filter((r) => r[0] === '정리 가능').length;
-for (const r of rows) console.log(`${r[0]}\t${r[1]}\t${r[2]}`);
-console.log(`워크트리 ${rows.length}개 중 정리 가능 ${ok}개 · 보류 ${rows.length - ok}개 (이 도구는 지우지 않는다 — 지우는 순서는 /done 단계상세 §4)`);
+for (const r of rows) say(`${r[0]}\t${r[1]}\t${r[2]}`);
+say(`워크트리 ${rows.length}개 중 정리 가능 ${ok}개 · 보류 ${rows.length - ok}개 (이 도구는 지우지 않는다 — 지우는 순서는 /done 단계상세 §4)`);
 
 // 워크트리 없이 브랜치만 남은 것 — 워크트리는 지웠는데 `branch -d` 가 빠진 모양(배포처 bnsone 2026-10-16: feature/503-… 둘).
 // 셋 다일 때만 보고한다: ①어느 워크트리에도 체크아웃 안 됨(본 클론 포함) ②원격 추적이 [gone] ③끝이 origin/main 의 조상.
@@ -144,6 +153,13 @@ for (const l of refs.split('\n').filter(Boolean)) {
   if (checkedOut.has(name) || track !== '[gone]') continue;
   if (gitOk(REPO, 'merge-base', '--is-ancestor', sha, 'origin/main')) stale.push(name);
 }
-for (const b of stale) console.log(`브랜치 정리 가능\t${b}\t워크트리 없음 · 원격 upstream 이 gone · 끝이 main 에 들어 있다`);
-console.log(`브랜치 ${stale.length}개 정리 가능 (워크트리 없이 남은 [gone] 브랜치 — 지우는 건 사용자 OK 뒤 git branch -d)`);
+for (const b of stale) say(`브랜치 정리 가능\t${b}\t워크트리 없음 · 원격 upstream 이 gone · 끝이 main 에 들어 있다`);
+say(`브랜치 ${stale.length}개 정리 가능 (워크트리 없이 남은 [gone] 브랜치 — 지우는 건 사용자 OK 뒤 git branch -d)`);
+if (JSON_OUT) {
+  console.log(JSON.stringify({
+    main: main ? main.path : null,
+    rows: rows.map((r) => ({ status: r[0], path: r[3].path, branch: r[3].branch || null, reason: r[2], meta: r[4] })),
+    stale,
+  }));
+}
 process.exit(0);

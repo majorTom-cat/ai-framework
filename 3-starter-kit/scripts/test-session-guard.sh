@@ -363,6 +363,22 @@ t ASK '이 클론을 다른 세션이' 'grep -c \"x\" f \&\& git checkout main' 
 t ASK '이 클론을 다른 세션이' 'bash -c \"git status \&\& git checkout main\"'   # 셸에 넘긴 인용은 명령이다
 rm -f "$MINE/.claude/.session-lock"
 
+echo "── N. 세션 시작 자동 정리 입구 \`sweep\` (#1987 — 실행기가 없거나 node 가 없어도 세션 시작을 막지 않는다)"
+SW=$(mkrepo sweepmode); mkdir -p "$SW/scripts"
+# N1 실행기가 없으면 말없이 종료 0
+OUT=$(CLAUDE_PROJECT_DIR="$SW" bash "$HOOK" sweep 2>&1); RC=$?
+{ [ "$RC" -eq 0 ] && [ -z "$OUT" ]; } && pass=$((pass+1)) || { echo "FAIL(N1 실행기 없는데 떠들었거나 실패했다 rc=$RC): $OUT"; fail=$((fail+1)); }
+# N2 있으면 «hook --repo <루트> --keep <지금 세션 폴더>» 로 부른다 — 가짜 실행기가 받은 인자를 적는다
+printf '%s\n' 'console.log("ARGS " + process.argv.slice(2).join(" "));' > "$SW/scripts/worktree-autosweep.cjs"
+OUT=$(CLAUDE_PROJECT_DIR="$SW" bash "$HOOK" sweep 2>&1); RC=$?
+case "$OUT" in "ARGS hook --repo "*" --keep "*) [ "$RC" -eq 0 ] && pass=$((pass+1)) || { echo "FAIL(N2 종료 코드 $RC)"; fail=$((fail+1)); };; *) echo "FAIL(N2 인자가 hook --repo … --keep … 이 아니다): $OUT"; fail=$((fail+1));; esac
+# N3 실행기가 죽어도 훅은 종료 0 (세션 시작을 붙잡지 않는다)
+printf '%s\n' 'process.exit(7);' > "$SW/scripts/worktree-autosweep.cjs"
+CLAUDE_PROJECT_DIR="$SW" bash "$HOOK" sweep >/dev/null 2>&1; [ $? -eq 0 ] && pass=$((pass+1)) || { echo "FAIL(N3 실행기가 죽자 훅도 실패했다)"; fail=$((fail+1)); }
+# N4 저장소가 아닌 곳이면 말없이 종료 0
+OUT=$(CLAUDE_PROJECT_DIR="$TMPROOT" bash "$HOOK" sweep 2>&1); RC=$?
+{ [ "$RC" -eq 0 ] && [ -z "$OUT" ]; } && pass=$((pass+1)) || { echo "FAIL(N4 저장소 밖에서 떠들었거나 실패했다 rc=$RC): $OUT"; fail=$((fail+1)); }
+
 kill "$GHOST" 2>/dev/null; kill "${SESS:-}" 2>/dev/null
 echo "──────── $pass OK / $fail FAIL"
 [ "$fail" -eq 0 ] || exit 1
