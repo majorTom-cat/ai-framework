@@ -35,12 +35,12 @@ allowed-tools: Agent Workflow Read Edit Write Glob Grep Bash(git *) Bash(glab *)
 5. **main 합치기 — 리뷰·수용 기준 대조가 끝난 뒤에.** `git fetch origin` 후 **작업 브랜치에** `git merge origin/main`(왜 병합인가·ADR 번호 겹침 확인·마이그레이션 순서 = `단계상세.md` §0) — 충돌은 CLAUDE.md '작업 절차'의 pull·merge 충돌 규칙대로.
    - (DB 스택만) 마이그레이션 순서·적용 확인은 **생략하지 않는다** — 어긋나면 자기 미적용 파일만 재생성(`단계상세.md` §0).
    - **작업 폴더 안에서 `node scripts/done-merge-verdict.cjs after-merge $REV`** 1행이 `리뷰유효` 면 6단계로(본 클론에서 돌리면 오판). `재리뷰` 면 **내 코드가 바뀐 것**(재생성·번호 이동·충돌 해결 포함) — 2단계 증분 재리뷰. 판정 불능(종료 2)은 `리뷰유효` 가 아니다.
-6. **합친 결과로 `npm test`**(합친 뒤 시험이 1차 방어) — **red면 여기서 멈추고 고친다. green까지.** 변경에 `.gitlab-ci.yml`·`scripts/`·화면 문구가 있으면 `단계상세.md` §11 의 검사도
-   — 먼저 **DB·외부 의존 기동 확인**(내려가 있으면 실패가 코드 결함처럼 보인다 — 명령은 CLAUDE.md '실행·테스트').
-   — `needs`·`rules:changes`·배포 잡을 건드렸으면 **`함정.md` §5를 지금 읽어라** — lint 통과가 안전의 근거가 못 되는 유형이다.
-7. **`/done $0` 입력이 곧 머지 승인 — 다시 묻지 않는다**(서는 경우만 아래) → push → `glab mr create --remove-source-branch` (설명에 "관련: #$0") → **머지**.
+6. **로컬 시험은 서버 검사와 동시에** — 7단계 push·MR 생성 뒤 `npm test`(해당하면 `단계상세.md` §11 검사도). **둘 다 초록 전에는 머지·auto-merge 예약 금지.** 절차·red = §3.
+   — 먼저 **DB·외부 의존 기동 확인**(명령 = CLAUDE.md '실행·테스트').
+   — `needs`·`rules:changes`·배포 잡을 건드렸으면 **push 전에 `함정.md` §5** — lint 통과는 안전의 근거가 못 된다.
+7. **`/done $0` 입력이 곧 머지 승인 — 다시 묻지 않는다**(서는 경우만 아래) → push → `glab mr create --remove-source-branch` (설명에 "관련: #$0") → 6단계 → **머지**.
    이 단계는 **`단계상세.md` §3 을 열어 그대로 실행하라** — 서는 경우 · 브랜치 삭제 3경로 · auto-merge 조건 · 고위험 레인이 거기 있다.
-   — **잘려도 지킬 것**: 서는 것은 §3 여덟 경우뿐(빨간불·동료 레인·리뷰 미해결·범위 이탈 등 — 그때 5줄·OK 하나) · MR 본문에 `Closes`·`Fixes`·`Resolves` 금지(`관련: #$0` 링크만 — 머지 순간 카드가 자동으로 닫힌다) · `git add -A`·`add .` 금지(경로 지목) · **머지·auto-merge 전 `node scripts/warning-ack.cjs <MR>` 1행이 `경고없음|경고처리됨`**.
+   — **잘려도 지킬 것**: 서는 것은 §3 여덟 경우뿐(빨간불·동료 레인·리뷰 미해결·범위 이탈 등 — 그때 5줄·OK 하나) · MR 본문에 `Closes`·`Fixes`·`Resolves` 금지(`관련: #$0` 링크만 — 머지 순간 카드가 자동으로 닫힌다) · `git add -A`·`add .` 금지(경로 지목) · **머지·auto-merge 전 `node scripts/warning-ack.cjs <MR>` 1행이 `경고없음|경고처리됨`** + **6단계 초록**.
    — **머지 직전** `git fetch origin` 후 `node scripts/done-merge-verdict.cjs main-moved` 1행: `최신`·`그대로` = 합치지 않고 머지 / `합치기`·판정 불능 = 5·6단계 다시. 한계 = `단계상세.md` §3.
    — auto-merge 가 안 걸리거나 실패하면 `함정.md` §1, 고위험 카드면 `함정.md` §2 를 **포기·강행 전에** 읽고 처리하라.
 8. **머지 완료 확인 — `glab mr view <MR iid>` 로 `state`=`merged` 를 눈으로 본다**(추정 금지). 확인되면 로컬 브랜치·이슈 워크트리 정리 + 배포 화면 확인(AI 가 먼저 `/inspect $0`)까지가 이 단계다. 절차는 `단계상세.md` §4.
