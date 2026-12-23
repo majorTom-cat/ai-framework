@@ -13,7 +13,7 @@
 # 대상 = docs/ 중 «우리가 쓰는 문서»뿐: `_` 로 시작하는 파일(digest·STEP_INDEX) · 06 이후 STEP · adr · 그 밖 docs 바로 밑 파일.
 #   빼는 것 = 기획자 원문(`docs/0[0-5]_*/` 의 `_` 아닌 파일 — 우리가 못 고친다) · 00_Guide(일반 안내문) · inbox · friction 류(기록).
 #
-# 사용: bash scripts/check-deferred.sh [기준ref]      이 브랜치가 «더한 줄»만 본다(기본 origin/main 과의 갈라진 지점)
+# 사용: bash scripts/check-deferred.sh [기준ref]      이 브랜치가 «더한 줄»만 본다(기본 origin/main 과의 갈라진 지점) — 커밋 전 변경·새 파일 포함, «이 폴더» 것만(#2000)
 #       bash scripts/check-deferred.sh --all          대상 파일 «전체»를 본다(주기 점검용 — 옛 부채가 다 나온다)
 # 종료: 0 = 없음 · 1 = 번호 없는 미룸이 있다 · 2 = 판정 불능
 set -u
@@ -64,17 +64,31 @@ else
     echo "⛔ 판정 불능 — 기준 ref '$REF' 를 못 찾았다 (CI 면 GIT_DEPTH: 0 과 git fetch 를 확인하라)"; exit 2
   fi
   MB=$(git merge-base HEAD "$REF" 2>/dev/null) || { echo "⛔ 판정 불능 — '$REF' 와 갈라진 지점을 못 찾았다."; exit 2; }
-  git -c core.quotepath=false diff --name-only --diff-filter=AM "$MB" HEAD -- docs | filter_paths > "$TMP/files"
+  # 작업 트리 기준이다(HEAD 가 아니라) — 아직 커밋 안 한 수정·스테이징·새 파일도 본다(#2000: 커밋된 줄만 보면
+  #   «고쳤는데 그대로 나온다»·«커밋 전에 돌리면 파일 0개·OK» 가 된다). CI 는 작업 트리 = HEAD 라 판정이 같다.
+  git -c core.quotepath=false diff --name-only --diff-filter=AM "$MB" -- docs | filter_paths > "$TMP/files"
+  git -c core.quotepath=false ls-files --others --exclude-standard -- docs | filter_paths > "$TMP/untracked"
+  cat "$TMP/untracked" >> "$TMP/files"
   : > "$TMP/lines"
   while IFS= read -r f; do
-    # 더한 줄만(+) — 줄 번호는 새 판 기준
-    git -c core.quotepath=false diff -U0 "$MB" HEAD -- "$f" | awk -v F="$f" '
-      /^@@/ { split($3, a, ","); n = substr(a[1], 2) + 0; next }
-      /^\+\+\+/ { next }
-      /^\+/ { print F ":" n ":" substr($0, 2); n++ }
-    ' | grep -E "^[^:]+:[0-9]+:.*($PAT)" >> "$TMP/lines" || true
+    if grep -qxF -- "$f" "$TMP/untracked"; then
+      # 새 파일(git 이 아직 모름) — 전체가 더한 줄이다
+      awk -v F="$f" '{ print F ":" NR ":" $0 }' "$f" | grep -aE "^[^:]+:[0-9]+:.*($PAT)" >> "$TMP/lines" || true
+    else
+      # 더한 줄만(+) — 줄 번호는 새 판 기준
+      git -c core.quotepath=false diff -U0 "$MB" -- "$f" | awk -v F="$f" '
+        /^@@/ { split($3, a, ","); n = substr(a[1], 2) + 0; next }
+        /^\+\+\+/ { next }
+        /^\+/ { print F ":" n ":" substr($0, 2); n++ }
+      ' | grep -E "^[^:]+:[0-9]+:.*($PAT)" >> "$TMP/lines" || true
+    fi
   done < "$TMP/files"
-  echo "대상 = 이 브랜치가 더한 줄 (기준 $REF · 갈라진 지점 $(git rev-parse --short "$MB") · 파일 $(wc -l < "$TMP/files" | tr -d ' ')개)"
+  NFILES=$(wc -l < "$TMP/files" | tr -d ' ')
+  echo "대상 = 이 브랜치가 더한 줄 + 커밋 전 변경·새 파일 (기준 $REF · 갈라진 지점 $(git rev-parse --short "$MB") · 파일 ${NFILES}개 · 그중 새 파일 $(wc -l < "$TMP/untracked" | tr -d ' ')개)"
+  if [ "$NFILES" = 0 ]; then
+    # «파일 0개·OK» 가 통과처럼 읽힌 실사고(#2000) — 0개는 «검사할 문서가 없다» 이지 «깨끗하다» 가 아니다.
+    echo "ℹ️ 검사한 문서가 0개다 — 이 폴더에 main 대비 바뀐 우리 문서(docs/)가 없다는 뜻이다. 다른 워크트리·브랜치의 변경은 안 본다: 내 문서를 고친 폴더(이슈 워크트리)에서 돌려라."
+  fi
 fi
 
 # 조각 판정 — 문구가 처음 나온 자리부터 뒤를 나눈다.

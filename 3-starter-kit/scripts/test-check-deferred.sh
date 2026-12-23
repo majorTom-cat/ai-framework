@@ -106,6 +106,33 @@ setup || { echo "⛔ 픽스처 실패"; exit 1; }
 add docs/03_Requirement/_digest.md "- 휴가 단위는 후속 카드 (연차 1 · 반차 0.5)."
 ck "I4 괄호 안 나열에 번호가 전혀 없으면 exit 1" "1" "$(run)"
 
+echo "── K. 아직 커밋 안 한 변경·새 파일도 본다 — 커밋만 보면 «파일 0개·OK» 로 통과처럼 나온다 (#2000 · 마찰 u3iw7y·q2sfbj)"
+setup || { echo "⛔ 픽스처 실패"; exit 1; }
+( cd "$R" && printf '%s\n' "- 엑셀 내보내기는 별도 카드로 한다." >> docs/03_Requirement/_digest.md )
+ck "K1 커밋 전 수정(스테이징 안 함)도 exit 1" "1" "$(run)"
+has "K2 파일:줄 을 짚는다" "docs/03_Requirement/_digest.md:4:"
+setup || { echo "⛔ 픽스처 실패"; exit 1; }
+( cd "$R" && printf '%s\n' "- 엑셀 내보내기는 별도 카드로 한다." >> docs/03_Requirement/_digest.md && git add docs >/dev/null )
+ck "K3 스테이징만 한 변경도 exit 1" "1" "$(run)"
+setup || { echo "⛔ 픽스처 실패"; exit 1; }
+( cd "$R" && printf '# 새\n\n- 정산은 별도 카드로 한다.\n' > docs/adr/0002-new.md )
+ck "K4 git 이 아직 모르는 새 파일도 exit 1" "1" "$(run)"
+has "K5 새 파일의 줄 번호를 짚는다" "docs/adr/0002-new.md:3:"
+setup || { echo "⛔ 픽스처 실패"; exit 1; }
+( cd "$R" && printf '# 새\n\n- 정산은 별도 카드(#7)로 한다.\n' > docs/adr/0002-new.md )
+ck "K6 새 파일도 번호를 달면 exit 0" "0" "$(run)"
+setup || { echo "⛔ 픽스처 실패"; exit 1; }
+( cd "$R" && mkdir -p docs/friction && printf '%s\n' "2026-12-17 /done — 후속 카드로 뺐다" > docs/friction/2026-12-17-0-abcdef.md && printf '%s\n' "- 큰 일은 별도 카드로 나눠라." > docs/00_Guide/New.md && printf '%s\n' "- 정산은 후속 카드로 뺀다." > docs/03_Requirement/Orig.md )
+ck "K7 새 파일이어도 마찰 기록·안내문·기획자 원문은 대상 밖 → exit 0" "0" "$(run)"
+has "K8 대상 0개로 찍는다" "파일 0개"
+setup || { echo "⛔ 픽스처 실패"; exit 1; }
+ck "K9 바뀐 문서가 없으면 exit 0" "0" "$(run)"
+has "K10 «0개 = 깨끗함이 아니다» 안내를 낸다" "검사한 문서가 0개다"
+setup || { echo "⛔ 픽스처 실패"; exit 1; }
+add docs/03_Requirement/_digest.md "- 새 줄: 문구 정리."
+ck "K11 문서를 바꿨으면 exit 0" "0" "$(run)"
+if grep -qF "검사한 문서가 0개다" "$TMP/out"; then FAIL=$((FAIL+1)); echo "  ⛔ K12 대상이 있는데 0개 안내가 나왔다"; else OK=$((OK+1)); fi
+
 echo "── H. 못 재면 «판정 불능»(2)이다 — 통과가 아니다"
 setup || { echo "⛔ 픽스처 실패"; exit 1; }
 add docs/03_Requirement/_digest.md "- 엑셀은 별도 카드로."
