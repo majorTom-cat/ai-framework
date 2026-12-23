@@ -62,5 +62,31 @@ EOF
 check pass  '기록 파일: 최신 글만' "{\"stop_hook_active\":false,\"transcript_path\":\"$TN/b.jsonl\"}"
 check pass  '기록 파일 없음'    "{\"stop_hook_active\":false,\"transcript_path\":\"$TN/none.jsonl\"}"
 
+# «생략한 것:» 줄(#1991) — 긴 답(500자 이상)에 그 줄이 없으면 되돌린다. 줄 있음·짧은 답·재진입은 통과.
+# 신호를 따로 시험한다: 글자 수(경계 499/500)·줄 유무·줄머리 장식·줄 아닌 언급·재진입이 각각 결과를 가른다.
+longtext() { node -e 'process.stdout.write("가".repeat(+process.argv[1]))' "$1"; }  # $1=글자 수 (줄바꿈 없는 한 줄)
+LONG=$(longtext 600)
+check block '생략: 긴 답·줄 없음'          "$(msg "$LONG")"
+check pass  '생략: 긴 답·줄 있음'          "$(msg "$LONG"$'\n생략한 것: 없음')"
+check pass  '생략: 굵은 글씨 줄'           "$(msg "$LONG"$'\n**생략한 것:** 없음')"
+check pass  '생략: 전각 콜론'              "$(msg "$LONG"$'\n생략한 것：없음')"
+check pass  '생략: 줄 + 마지막 ▶ 다음'     "$(msg "$LONG"$'\n생략한 것: 훅 코드\n▶ 다음: /done 1991')"
+check block '생략: 문장 속 언급은 줄 아님'  "$(msg "$LONG"$'\n저는 생략한 것: 이라고 쓰지 않았습니다')"
+check pass  '생략: 짧은 답·줄 없음'        "$(msg '네, 알겠습니다.')"
+check block '생략: 500자 경계(되돌림)'     "$(msg "$(longtext 500)")"
+check pass  '생략: 499자 경계(통과)'       "$(msg "$(longtext 499)")"
+check pass  '생략: 긴 답 재진입'           "$(node -e 'process.stdout.write(JSON.stringify({stop_hook_active:true,last_assistant_message:"가".repeat(600)}))')"
+# 독립 리뷰(#1991)가 짚은 것 — 사람이 자연스럽게 쓰는 줄머리 모양은 통과, 줄머리가 아닌 문장 속 언급은 되돌림, 길이는 코드포인트로 센다
+check pass  '생략: 번호 목록 줄'            "$(msg "$LONG"$'\n1. 생략한 것: 없음')"
+check pass  '생략: 이모지 접두 줄'          "$(msg "$LONG"$'\n📌 생략한 것: 없음')"
+check pass  '생략: 표 머리 줄'              "$(msg "$LONG"$'\n| 생략한 것: | 없음 |')"
+check pass  '생략: 굵게가 콜론 앞에서 닫힘'  "$(msg "$LONG"$'\n**생략한 것**: 없음')"
+check pass  '생략: 변형 선택자가 붙은 이모지(✔️)' "$(msg "$LONG"$'\n✔️ 생략한 것: 없음')"
+check block '생략: 숫자 뒤 문장 속 언급'    "$(msg "$LONG"$'\n1 그리고 생략한 것: 이라고 쓰지 않았습니다')"
+check pass  '생략: 이모지 300개 = 300자(코드포인트)' "$(msg "$(node -e 'process.stdout.write("😀".repeat(300))')")"
+node -e 'const fs=require("fs");const t=(s)=>JSON.stringify({type:"assistant",message:{role:"assistant",content:[{type:"text",text:s}]}});fs.writeFileSync(process.argv[1]+"/c.jsonl",t("가".repeat(600))+"\n");fs.writeFileSync(process.argv[1]+"/d.jsonl",t("가".repeat(600)+"\n생략한 것: 없음")+"\n")' "$T" || { echo "⛔ 픽스처 실패 — 검증 불능"; exit 1; }
+check block '생략: 기록 파일 긴 답·줄 없음' "{\"stop_hook_active\":false,\"transcript_path\":\"$TN/c.jsonl\"}"
+check pass  '생략: 기록 파일 긴 답·줄 있음' "{\"stop_hook_active\":false,\"transcript_path\":\"$TN/d.jsonl\"}"
+
 echo "next-line-guard: 통과 $pass / 실패 $fail"
-[ "$fail" -eq 0 ] && [ "$pass" -eq 20 ] || exit 1
+[ "$fail" -eq 0 ] && [ "$pass" -eq 39 ] || exit 1
