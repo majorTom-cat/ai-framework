@@ -77,6 +77,12 @@ echo "── F. 배포처 경로가 git 저장소가 아니다 → 판정 불능
 mkdir -p "$TMP/notrepo" || exit 1
 ck "F1 종료코드 2" "2" "$(run "$TMP/notrepo")"
 
+echo "── F2. 배포처의 «워크트리»(.git 이 파일)도 읽는다 (배포처 bnsone 2026-12-24)"
+D=$(mkdep depW "킷동기: $C3 — 최신까지")
+G "$D" worktree add -q -b wt "$TMP/depW-wt" >/dev/null 2>&1
+ck "F2 준비: .git 이 파일이다" "yes" "$([ -f "$TMP/depW-wt/.git" ] && echo yes || echo no)"
+ck "F2 종료코드 0" "0" "$(run "$TMP/depW-wt")"
+
 echo "── H. ★실물 모양 — 표시가 «머지 커밋 본문»에 있어도 읽는다(제목만 보면 판정 불능이 된다)"
 D="$TMP/depH"; rm -rf "$D"; mkdir -p "$D" || exit 1
 ( cd "$D" && git init -q ) || exit 1

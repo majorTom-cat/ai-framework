@@ -15,7 +15,7 @@ if [ -z "$DEP" ]; then
   echo "⛔ 배포처 클론 경로가 필요하다: bash scripts/check-kit-sync.sh <경로>" >&2
   exit 2
 fi
-if [ ! -d "$DEP/.git" ]; then
+if [ ! -e "$DEP/.git" ]; then   # -d 가 아니다 — 워크트리의 .git 은 파일이다
   echo "⛔ 판정 불능 — git 저장소가 아니다: $DEP" >&2
   exit 2
 fi
