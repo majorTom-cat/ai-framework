@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # 위험 명령 앞단 훅 (PreToolUse:Bash|PowerShell) — **ask 아니면 알림만 낸다. allow도 deny도 내지 않는다.**
+# (⑤ husky 저장소인데 pre-push 가 안 깔린 폴더에서의 push — 알림만. 아래 본문 ④.)
 # 보는 것 4가지: ①검수요청 카드 자기닫기(glab issue close) ②git 훅 우회(--no-verify·commit -n·core.hooksPath)
 #   ③force push(-f/--force*/+refspec) — 여기까지가 **ask**(되돌릴 수 없다) / ④공통 영역 push — **알림만**(revert 하나로 되돌아간다).
 # ★ask 를 더할지 말지의 기준은 「위험한가」가 아니라 **「revert 커밋 하나로 원상복구되나」**다(2026-09-09 오너 결정).
@@ -110,8 +111,22 @@ fi
 TARGET=$(printf '%s' "$CMD" | grep -oE 'git[[:space:]]+-C[[:space:]]+[^[:space:]]+' | head -1 | awk '{print $NF}')
 [ -z "$TARGET" ] && TARGET=$(printf '%s' "$CMD" | grep -oE '(^|[;&|(])[[:space:]]*cd[[:space:]]+[^[:space:];&|)]+' | head -1 | sed 's/.*cd[[:space:]][[:space:]]*//; s/[[:space:]]*$//')
 [ -n "$TARGET" ] && [ -d "$TARGET" ] || TARGET=.
-CHANGED=$(git -C "$TARGET" -c core.quotepath=false -c diff.renames=false diff --name-only origin/main...HEAD 2>/dev/null) || exit 0
-[ -z "$CHANGED" ] && exit 0
+
+# ── ④ husky 저장소인데 pre-push 가 안 깔린 폴더 — 알림 ──
+# 새 워크트리는 `npm ci` 전엔 core.hooksPath(.husky/_)가 없어 git 이 훅을 «말없이» 건너뛰고 push 는 성공한다
+# (배포처 bnsone 2026-12-24). .husky/pre-push 안의 경고는 그 파일이 안 돌아 소용없으니 여기서 본다.
+WARN=""
+ROOT=$(git -C "$TARGET" rev-parse --show-toplevel 2>/dev/null)
+if [ -n "$ROOT" ] && [ -f "$ROOT/.husky/pre-push" ]; then
+  HOOKS=$(git -C "$ROOT" rev-parse --git-path hooks 2>/dev/null)   # core.hooksPath 를 따른다
+  case "$HOOKS" in /*|[A-Za-z]:*) ;; *) HOOKS="$ROOT/$HOOKS" ;; esac
+  [ -f "$HOOKS/pre-push" ] || WARN="[알림·확인창 아님] 이 폴더에는 push 전 시험 훅이 안 깔려 있다(.husky/pre-push 는 있는데 git 이 부를 파일이 없다 — 보통 npm ci 전). 이 push 는 시험 없이 올라간다 — npm ci 뒤에 올리거나, 이미 올렸으면 npm test 를 직접 돌리고 보고에 적어라. "
+fi
+note() { printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "$1"; }
+done_push() { [ -n "$WARN" ] && note "$WARN"; exit 0; }
+
+CHANGED=$(git -C "$TARGET" -c core.quotepath=false -c diff.renames=false diff --name-only origin/main...HEAD 2>/dev/null) || done_push
+[ -z "$CHANGED" ] && done_push
 CHANGED=$(printf '%s\n' "$CHANGED" | sed 's/^"//; s/"$//')
 
 # 공통 영역 패턴 — **프로젝트에 맞게 수정**: `.gitlab-ci.yml`의 `high-risk-gate` `changes:` 목록과 1:1로 맞춘다.
@@ -127,7 +142,7 @@ CHANGED=$(printf '%s\n' "$CHANGED" | sed 's/^"//; s/"$//')
 #   빠지면 그걸 무르게 하는 MR 이 알림·게이트 없이 셀프 머지된다(2026-09-29 배포처 friction). CI `high-risk-paths` 와 1:1.
 #   검사 묶음 실행기·잡 본문(`scripts/ci-*.sh`)과 게이트 절차가 부르는 `mr-pipeline-refresh.cjs` 도 같은 이유로 넣는다.
 HITS=$(printf '%s\n' "$CHANGED" | grep -iE '^(src/shared/|\.claude/|\.gitlab/|\.husky/|db/migrations/|CLAUDE\.md$|\.gitattributes$|\.gitlab-ci\.ya?ml$|docker-compose\.ya?ml$|Dockerfile$|scripts/(check|test|notify|extract)-[A-Za-z0-9._-]*\.(sh|cjs|ts|py)$|scripts/ci-[A-Za-z0-9._-]*\.sh$|scripts/(gen-module|pipeline-verdict|mr-pipeline-refresh)\.cjs$|scripts/run-self-tests\.sh$|test/[^/]*\.test\.js$)|(^|/)(middleware|proxy)\.[a-z.]+$|(^|/)package(-lock)?\.json$|(^|/)(yarn\.lock|pnpm-lock\.yaml)$' || true)
-[ -z "$HITS" ] && exit 0
+[ -z "$HITS" ] && done_push
 
 N=$(printf '%s\n' "$HITS" | grep -c .)
 # ★역슬래시 먼저, 따옴표 나중 — 순서가 바뀌거나 역슬래시를 빼면 파일명의 `\`가 깨진 JSON을 만들어
@@ -139,7 +154,7 @@ FILES=$(printf '%s\n' "$HITS" | head -5 | tr '\n' ' ' | sed 's/\\/\\\\/g; s/"/\\
 #   그런데도 창을 띄우면 «매번 엔터를 누를 뿐이라 사실상 의미가 없다»(오너 지적 3회). 이 문구 자신이
 #   「공지는 알림이지 허락이 아님」이라 적어 놓고 «허락»을 물었다. ⇒ 알림은 알림으로 낸다(창 없이 문맥에만).
 #   ⚠️되돌릴 수 없는 것(force push · 훅 우회 · `검수요청` 카드 닫기)은 위에서 여전히 ask 다 — 그쪽은 건드리지 마라.
-printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"[알림·확인창 아님] 이 push 에 공통 영역이 들어 있다: %s— 팀 채팅 공지가 아직이면 지금 하고, 보고에 «공지함»을 한 줄 남겨라."}}\n' "$FILES"
+note "${WARN}[알림·확인창 아님] 이 push 에 공통 영역이 들어 있다: ${FILES}— 팀 채팅 공지가 아직이면 지금 하고, 보고에 «공지함»을 한 줄 남겨라."
 exit 0
 # 알려진 한계(의도적 미해결): HEAD 아닌 refspec(git push origin other:main)은 HEAD 기준으로 오판할 수 있다.
 #   커밋 메시지 등 인용문 "안"의 --no-verify·-n 문구는 오탐 ask가 뜰 수 있다(ask라 작업을 막지는 않는다 — 승인하면 진행).

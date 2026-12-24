@@ -164,6 +164,30 @@ t NOTE '공통 영역' "cd $COMMON && git push origin work"      # cd 형태도 
 REPO="$COMMON"
 t SILENT - "git -C $CLEAN push origin work"                  # 대상이 깨끗 → 현재 폴더가 공통영역이어도 조용(오탐 금지)
 
+echo "── K. husky 저장소인데 훅이 안 깔린 폴더 — git 이 pre-push 를 말없이 건너뛴다 (배포처 bnsone 2026-12-24)"
+husky() { # $1=저장소 — .husky/pre-push 를 두고 hooksPath 를 아직 없는 .husky/_ 로
+  mkdir -p "$1/.husky" && echo 'npm test' > "$1/.husky/pre-push" && git -C "$1" config core.hooksPath .husky/_
+}
+NOHOOK=$(mkfixture nohook src/modules/sample/x.ts); husky "$NOHOOK"
+HOOKED=$(mkfixture hooked src/modules/sample/x.ts); husky "$HOOKED"; mkdir -p "$HOOKED/.husky/_"; echo 'exit 0' > "$HOOKED/.husky/_/pre-push"
+BOTH=$(mkfixture both .gitlab-ci.yml); husky "$BOTH"
+NODIFF=$(mkfixture nodiff src/modules/sample/x.ts); husky "$NODIFF"; git -C "$NODIFF" update-ref refs/remotes/origin/main "$(git -C "$NODIFF" rev-parse HEAD)"
+mkdir -p "$NOHOOK/sub"
+REPO="$NOHOOK"
+t NOTE '시험 훅' 'git push origin work'
+t ASK 'force push' 'git push -f origin work'                 # 되돌릴 수 없는 쪽이 먼저
+t SILENT - 'git status'
+REPO="$NOHOOK/sub"
+t NOTE '시험 훅' 'git push origin work'                      # 하위 폴더에서 push
+REPO="$HOOKED"
+t SILENT - 'git push origin work'                            # 훅이 깔려 있으면 조용
+t NOTE '시험 훅' "git -C $NOHOOK push origin work"           # 대상 폴더를 본다
+REPO="$BOTH"
+t NOTE '시험 훅' 'git push origin work'                      # 공통 영역 알림과 함께 — 둘 다
+t NOTE '공통 영역' 'git push origin work'
+REPO="$NODIFF"
+t NOTE '시험 훅' 'git push origin work'                      # main 과 차이가 없어도 알린다
+
 echo "── J. 훅 ↔ CI high-risk-paths 대칭 (scripts/·test/ 줄) — 한쪽에만 더하면 여기서 빨개진다"
 CI="$(dirname "$HOOK")/../../.gitlab-ci.yml"
 PAT=$(grep -m1 '^HITS=' "$HOOK" | sed "s/.*grep -iE '//; s/' || true).*//")
